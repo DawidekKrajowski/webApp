@@ -1,0 +1,637 @@
+<main>
+  <h2>Play Operation Z-Tank</h2>
+  <canvas id="gameCanvas" width="1000" height="700" style="background:#222;display:block;margin:0 auto;border:3px solid #0ff;"></canvas>
+  <div style="text-align:center;margin-top:1em;">
+    <p>Move: <b>WASD</b> | Aim: <b>Mouse</b> | Shoot: <b>Left Click</b> | <b>R</b>: Rocket | <b>N</b>: Nuke | <b>P</b>: Pause/Upgrade</p>
+  </div>
+</main>
+
+<script>
+// filepath: c:\webApp\play.html
+const canvas = document.getElementById('gameCanvas');
+canvas.width = 1400;
+canvas.height = 900;
+const ctx = canvas.getContext('2d');
+
+// --- Player ---
+let tank = {
+  x: canvas.width/2, y: canvas.height/2, w: 60, h: 60, speed: 3, angle: 0,
+  health: 999999, maxHealth: 999999, shootCooldown: 0, gunLevel: 1
+};
+let bullets = [];
+let rockets = [];
+let nukes = 1;
+let keys = {};
+let mouse = { x: canvas.width/2, y: canvas.height/2 };
+
+// --- Game State ---
+let enemies = [];
+let coins = [];
+let hearts = [];
+let poisons = [];
+let score = 0;
+let coinsCollected = 0;
+let kills = 0;
+let gameOver = false;
+let paused = false;
+let upgradeMsg = "";
+let rocketCooldown = 0;
+let nukeCooldown = 0;
+let bossActive = false;
+let bossTimer = 0;
+let bossScoreThreshold = 1200;
+let bossDefeated = false;
+
+// --- Enemy Types (20+) ---
+const ENEMY_TYPES = [
+  { name: "normal", color: "#f00", speed: 0.6, health: 2, size: 36, score: 100 },
+  { name: "fast", color: "#ff0", speed: 1.2, health: 1, size: 28, score: 120 },
+  { name: "tank", color: "#0f0", speed: 0.35, health: 7, size: 60, score: 350 },
+  { name: "deflector", color: "#0af", speed: 0.55, health: 3, size: 40, score: 250, deflect: true },
+  { name: "poison", color: "#a0f", speed: 0.55, health: 2, size: 36, score: 200, poison: true },
+  { name: "ninja", color: "#fff", speed: 1.5, health: 1, size: 24, score: 300, ninja: true },
+  { name: "splitter", color: "#fa0", speed: 0.6, health: 2, size: 32, score: 180, split: true },
+  { name: "healer", color: "#0ff", speed: 0.55, health: 2, size: 36, score: 200, heal: true },
+  { name: "sniper", color: "#f0f", speed: 0.45, health: 2, size: 32, score: 220, sniper: true },
+  { name: "swarm", color: "#0fa", speed: 1.0, health: 1, size: 18, score: 60, swarm: true },
+  { name: "shield", color: "#888", speed: 0.5, health: 4, size: 40, score: 250, shield: true },
+  { name: "bomber", color: "#f80", speed: 0.65, health: 2, size: 32, score: 200, bomber: true },
+  { name: "ghost", color: "#fff", speed: 0.7, health: 1, size: 32, score: 180, ghost: true },
+  { name: "freezer", color: "#0ff", speed: 0.5, health: 2, size: 36, score: 200, freeze: true },
+  { name: "charger", color: "#f44", speed: 0.5, health: 2, size: 36, score: 200, charge: true },
+  { name: "spawner", color: "#a52a2a", speed: 0.4, health: 3, size: 40, score: 250, spawner: true },
+  { name: "laser", color: "#ff4", speed: 0.5, health: 2, size: 36, score: 220, laser: true },
+  { name: "sticky", color: "#f8f", speed: 0.5, health: 2, size: 36, score: 200, sticky: true },
+  { name: "regen", color: "#4f4", speed: 0.5, health: 3, size: 36, score: 220, regen: true },
+  { name: "mirror", color: "#0ff", speed: 0.6, health: 2, size: 36, score: 200, mirror: true },
+  { name: "exploder", color: "#f00", speed: 0.65, health: 1, size: 32, score: 180, exploder: true },
+  { name: "dodger", color: "#39f", speed: 0.7, health: 2, size: 36, score: 250, dodger: true }
+];
+
+// --- Boss Types ---
+const BOSS_TYPES = [
+  { name: "Mega Tank", color: "#0ff", speed: 0.3, health: 60, size: 160, score: 2000, boss: true },
+  { name: "Swarm Lord", color: "#ff0", speed: 0.5, health: 40, size: 120, score: 1800, boss: true, spawns: "swarm" },
+  { name: "Poison King", color: "#a0f", speed: 0.4, health: 50, size: 140, score: 2200, boss: true, poison: true }
+];
+
+// --- Spawn all enemy types at start ---
+function spawnAllEnemies() {
+  for (let i = 0; i < ENEMY_TYPES.length; i++) {
+    let type = ENEMY_TYPES[i];
+    let x = Math.random() * (canvas.width - 100) + 50;
+    let y = Math.random() * (canvas.height - 100) + 50;
+    enemies.push({ type, x, y, vx: 0, vy: 0, angle: 0, health: type.health, dash: 0, freeze: 0, shield: type.shield?3:0, regen: type.regen?0:undefined });
+  }
+}
+spawnAllEnemies();
+
+// --- Enemy Spawner ---
+function spawnEnemy() {
+  if (bossActive) return;
+  let idx = Math.floor(Math.random() * ENEMY_TYPES.length);
+  let type = ENEMY_TYPES[idx];
+  let edge = Math.floor(Math.random() * 4);
+  let x, y;
+  if (edge === 0) { x = Math.random() * canvas.width; y = -type.size; }
+  else if (edge === 1) { x = canvas.width + type.size; y = Math.random() * canvas.height; }
+  else if (edge === 2) { x = Math.random() * canvas.width; y = canvas.height + type.size; }
+  else { x = -type.size; y = Math.random() * canvas.height; }
+  enemies.push({ type, x, y, vx: 0, vy: 0, angle: 0, health: type.health, dash: 0, freeze: 0, shield: type.shield?3:0, regen: type.regen?0:undefined });
+}
+setInterval(spawnEnemy, 900);
+
+// --- Boss Spawner ---
+function spawnBoss() {
+  bossActive = true;
+  bossDefeated = false;
+  let bossType = BOSS_TYPES[Math.floor(Math.random()*BOSS_TYPES.length)];
+  let edge = Math.floor(Math.random() * 4);
+  let x, y;
+  if (edge === 0) { x = Math.random() * canvas.width; y = -bossType.size; }
+  else if (edge === 1) { x = canvas.width + bossType.size; y = Math.random() * canvas.height; }
+  else if (edge === 2) { x = Math.random() * canvas.width; y = canvas.height + bossType.size; }
+  else { x = -bossType.size; y = Math.random() * canvas.height; }
+  enemies.push({ type: bossType, x, y, vx: 0, vy: 0, angle: 0, health: bossType.health, boss: true });
+}
+
+// --- Controls ---
+document.addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (e.code === "KeyP") paused = !paused;
+  if (e.code === "KeyR" && rocketCooldown <= 0 && !paused && !gameOver) fireRocket();
+  if (e.code === "KeyN" && nukes > 0 && nukeCooldown <= 0 && !paused && !gameOver) fireNuke();
+});
+document.addEventListener('keyup', e => keys[e.code] = false);
+canvas.addEventListener('mousemove', e => {
+  const rect = canvas.getBoundingClientRect();
+  mouse.x = e.clientX - rect.left;
+  mouse.y = e.clientY - rect.top;
+});
+canvas.addEventListener('mousedown', e => {
+  if (!gameOver && tank.shootCooldown <= 0 && !paused) shootBullet();
+});
+
+// --- Shooting ---
+function shootBullet() {
+  let angle = Math.atan2(mouse.y - (tank.y + tank.h/2), mouse.x - (tank.x + tank.w/2));
+  let spread = tank.gunLevel > 1 ? (Math.PI/16) : 0;
+  for (let i = 0; i < tank.gunLevel; i++) {
+    let a = angle + spread * (i - (tank.gunLevel-1)/2);
+    bullets.push({
+      x: tank.x + tank.w/2 + Math.cos(a)*28,
+      y: tank.y + tank.h/2 + Math.sin(a)*28,
+      vx: Math.cos(a)*10,
+      vy: Math.sin(a)*10,
+      r: 9
+    });
+  }
+  tank.shootCooldown = 12 - tank.gunLevel*2;
+}
+
+// --- Rocket ---
+function fireRocket() {
+  let angle = Math.atan2(mouse.y - (tank.y + tank.h/2), mouse.x - (tank.x + tank.w/2));
+  rockets.push({
+    x: tank.x + tank.w/2 + Math.cos(angle)*28,
+    y: tank.y + tank.h/2 + Math.sin(angle)*28,
+    vx: Math.cos(angle)*16,
+    vy: Math.sin(angle)*16,
+    r: 22,
+    life: 60
+  });
+  rocketCooldown = 80;
+}
+
+// --- Nuke ---
+function fireNuke() {
+  enemies = enemies.filter(e => e.boss);
+  nukes--;
+  nukeCooldown = 300;
+  upgradeMsg = "NUKE! All enemies destroyed!";
+  setTimeout(()=>upgradeMsg="", 1200);
+}
+
+// --- Pause/Upgrade ---
+function upgradeMenu() {
+  ctx.fillStyle = "rgba(0,0,0,0.8)";
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle = "#fff";
+  ctx.font = "44px sans-serif";
+  ctx.fillText("PAUSED / UPGRADE", 520, 180);
+  ctx.font = "28px sans-serif";
+  ctx.fillText("Coins: "+coinsCollected, 80, 260);
+  ctx.fillText("[1] Upgrade Gun ("+(tank.gunLevel<7?(5*tank.gunLevel)+" coins":"MAX")+")", 80, 320);
+  ctx.fillText("[2] Upgrade Health ("+(tank.maxHealth<30?(7*tank.maxHealth)+" coins":"MAX")+")", 80, 370);
+  ctx.fillText("[3] +1 Nuke (20 coins)", 80, 420);
+  ctx.fillText("[4] Heal (7 coins)", 80, 470);
+  ctx.fillText("Press P to resume", 80, 540);
+  ctx.font = "22px sans-serif";
+  ctx.fillText(upgradeMsg, 80, 510);
+}
+document.addEventListener('keydown', e => {
+  if (!paused) return;
+  if (e.code === "Digit1" && coinsCollected >= 5*tank.gunLevel && tank.gunLevel<7) {
+    coinsCollected -= 5*tank.gunLevel;
+    tank.gunLevel++;
+    upgradeMsg = "Gun upgraded!";
+  }
+  if (e.code === "Digit2" && coinsCollected >= 7*tank.maxHealth && tank.maxHealth<30) {
+    coinsCollected -= 7*tank.maxHealth;
+    tank.maxHealth++;
+    tank.health = tank.maxHealth;
+    upgradeMsg = "Max health increased!";
+  }
+  if (e.code === "Digit3" && coinsCollected >= 20) {
+    coinsCollected -= 20;
+    nukes++;
+    upgradeMsg = "+1 Nuke!";
+  }
+  if (e.code === "Digit4" && coinsCollected >= 7 && tank.health < tank.maxHealth) {
+    coinsCollected -= 7;
+    tank.health++;
+    upgradeMsg = "Healed!";
+  }
+});
+
+// --- Game Loop ---
+function gameLoop() {
+  if (!bossActive && score >= bossScoreThreshold && !bossDefeated) {
+    spawnBoss();
+    bossScoreThreshold += 2000 + Math.floor(Math.random()*1000);
+  }
+  if (bossActive && enemies.filter(e=>e.boss).length === 0) {
+    bossActive = false;
+    bossDefeated = true;
+    setTimeout(()=>{bossDefeated=false;}, 2000);
+  }
+
+  if (paused) {
+    upgradeMenu();
+    requestAnimationFrame(gameLoop);
+    return;
+  }
+  if (gameOver) {
+    ctx.fillStyle = "#fff";
+    ctx.font = "64px sans-serif";
+    ctx.fillText("Game Over!", canvas.width/2-180, canvas.height/2-40);
+    ctx.font = "36px sans-serif";
+    ctx.fillText("Score: " + score, canvas.width/2-60, canvas.height/2+20);
+    ctx.fillText("Coins: " + coinsCollected, canvas.width/2-60, canvas.height/2+60);
+    ctx.fillText("Refresh to play again!", canvas.width/2-160, canvas.height/2+120);
+    return;
+  }
+
+  // --- Move tank (WASD) ---
+  if (keys['KeyA'] && tank.x > 0) tank.x -= tank.speed;
+  if (keys['KeyD'] && tank.x < canvas.width - tank.w) tank.x += tank.speed;
+  if (keys['KeyW'] && tank.y > 0) tank.y -= tank.speed;
+  if (keys['KeyS'] && tank.y < canvas.height - tank.h) tank.y += tank.speed;
+
+  // --- Tank aim angle ---
+  tank.angle = Math.atan2(mouse.y - (tank.y + tank.h/2), mouse.x - (tank.x + tank.w/2));
+
+  // --- Shoot cooldowns ---
+  if (tank.shootCooldown > 0) tank.shootCooldown--;
+  if (rocketCooldown > 0) rocketCooldown--;
+  if (nukeCooldown > 0) nukeCooldown--;
+
+  // --- Move bullets ---
+  bullets.forEach(b => {
+    b.x += b.vx;
+    b.y += b.vy;
+  });
+  bullets = bullets.filter(b => b.x > -40 && b.x < canvas.width+40 && b.y > -40 && b.y < canvas.height+40);
+
+  // --- Move rockets ---
+  rockets.forEach(r => {
+    r.x += r.vx;
+    r.y += r.vy;
+    r.life--;
+    poisons = poisons.filter(p => Math.hypot(r.x-p.x, r.y-p.y) > r.r+p.r);
+  });
+  rockets = rockets.filter(r => r.life > 0 && r.x > -60 && r.x < canvas.width+60 && r.y > -60 && r.y < canvas.height+60);
+
+  // --- Move enemies ---
+  enemies.forEach(e => {
+    let tx = tank.x + tank.w/2, ty = tank.y + tank.h/2;
+    let angle = Math.atan2(ty - (e.y + (e.type?.size||e.size)/2), tx - (e.x + (e.type?.size||e.size)/2));
+    let speed = e.type?.speed || e.speed;
+
+    // Dodger: sometimes dodges bullets and rockets
+    if (e.type?.dodger && Math.random() < 0.06) {
+      let nearest = null, minDist = 9999;
+      [...bullets, ...rockets].forEach(obj => {
+        let dist = Math.hypot((e.x+e.type.size/2)-obj.x, (e.y+e.type.size/2)-obj.y);
+        if (dist < minDist) { minDist = dist; nearest = obj; }
+      });
+      if (nearest && minDist < 180) {
+        let dx = nearest.vy, dy = -nearest.vx;
+        let norm = Math.hypot(dx, dy);
+        dx /= norm; dy /= norm;
+        e.x += dx * 30;
+        e.y += dy * 30;
+      }
+    }
+
+    // Ninja dash
+    if (e.type?.ninja && Math.random()<0.01 && e.dash<=0) {
+      e.dash = 20;
+      e.vx = Math.cos(angle)*12;
+      e.vy = Math.sin(angle)*12;
+    }
+    if (e.dash>0) {
+      e.x += e.vx;
+      e.y += e.vy;
+      e.dash--;
+    } else {
+      e.x += Math.cos(angle) * speed;
+      e.y += Math.sin(angle) * speed;
+      e.angle = angle;
+    }
+    if (e.type?.regen && e.regen < e.type.health*60) e.regen++;
+    if (e.type?.spawner && Math.random()<0.01) {
+      let swarmType = ENEMY_TYPES[9];
+      enemies.push({ type: swarmType, x: e.x, y: e.y, vx: 0, vy: 0, angle: 0, health: swarmType.health });
+    }
+    if (e.type?.heal && Math.random()<0.01) {
+      enemies.forEach(other => {
+        if (other!==e && Math.hypot(other.x-e.x, other.y-e.y)<80) other.health = Math.min(other.health+1, other.type.health);
+      });
+    }
+    if (e.type?.freeze && Math.hypot(e.x-tank.x)<100 && Math.hypot(e.y-tank.y)<100) tank.speed = 1.5;
+    else tank.speed = 3;
+    if (e.type?.charge && Math.random()<0.01) {
+      e.vx = Math.cos(angle)*16;
+      e.vy = Math.sin(angle)*16;
+      e.dash = 10;
+    }
+    if (e.type?.laser && Math.random()<0.01) {
+      ctx.strokeStyle = "#ff4";
+      ctx.beginPath();
+      ctx.moveTo(e.x+e.type.size/2, e.y+e.type.size/2);
+      ctx.lineTo(tank.x+tank.w/2, tank.y+tank.h/2);
+      ctx.stroke();
+      tank.health -= 0.1;
+    }
+    if (e.type?.sticky && Math.hypot(e.x-tank.x)<80 && Math.hypot(e.y-tank.y)<80) tank.speed = 1.2;
+    if (e.type?.regen && e.regen%120===0 && e.health<e.type.health) e.health++;
+  });
+
+  coins.forEach(c => c.life--);
+  coins = coins.filter(c => c.life > 0);
+  hearts.forEach(h => h.life--);
+  hearts = hearts.filter(h => h.life > 0);
+  poisons.forEach(p => p.life--);
+  poisons = poisons.filter(p => p.life > 0);
+
+  // --- Bullet/enemy collision ---
+  bullets.forEach((b, bi) => {
+    enemies.forEach((e, ei) => {
+      let ex = e.x + (e.type?.size||e.size)/2, ey = e.y + (e.type?.size||e.size)/2;
+      let dist = Math.hypot(b.x - ex, b.y - ey);
+      let rad = (e.type?.size||e.size)/2 + b.r;
+      if (dist < rad) {
+        if (e.type?.deflect || e.type?.mirror) {
+          let angle = Math.atan2(b.y - ey, b.x - ex);
+          b.vx = Math.cos(angle) * 10;
+          b.vy = Math.sin(angle) * 10;
+        } else {
+          e.health--;
+          if (e.health <= 0) {
+            score += e.type.score;
+            kills++;
+            if (e.type?.split) {
+              for(let i=0;i<2;i++) {
+                let t = ENEMY_TYPES[0];
+                enemies.push({ type: t, x: ex+Math.random()*20-10, y: ey+Math.random()*20-10, vx: 0, vy: 0, angle: 0, health: t.health });
+              }
+            }
+            let coinDrops = 2 + Math.floor(Math.random()*4);
+            for(let i=0;i<coinDrops;i++) coins.push({x:ex+Math.random()*20-10,y:ey+Math.random()*20-10,life:300});
+            if (Math.random() < 0.2) hearts.push({x:ex+Math.random()*20-10,y:ey+Math.random()*20-10,life:300});
+            if (e.type?.poison) poisons.push({x:ex, y:ey, r:60, life:1200});
+            if (e.type?.bomber) {
+              for(let i=0;i<6;i++) bullets.push({
+                x: ex, y: ey,
+                vx: Math.cos(i*Math.PI/3)*8, vy: Math.sin(i*Math.PI/3)*8, r: 7
+              });
+            }
+            if (e.type?.exploder) {
+              for(let i=0;i<8;i++) bullets.push({
+                x: ex, y: ey,
+                vx: Math.cos(i*Math.PI/4)*12, vy: Math.sin(i*Math.PI/4)*12, r: 7
+              });
+            }
+            enemies.splice(ei,1);
+          }
+          bullets.splice(bi,1);
+        }
+      }
+    });
+  });
+
+  // --- Rocket/enemy collision ---
+  rockets.forEach((r, ri) => {
+    enemies.forEach((e, ei) => {
+      let ex = e.x + (e.type?.size||e.size)/2, ey = e.y + (e.type?.size||e.size)/2;
+      let dist = Math.hypot(r.x - ex, r.y - ey);
+      let rad = (e.type?.size||e.size)/2 + r.r;
+      if (dist < rad) {
+        score += e.type.score;
+        kills++;
+        let coinDrops = 3 + Math.floor(Math.random()*4);
+        for(let i=0;i<coinDrops;i++) coins.push({x:ex+Math.random()*30-15,y:ey+Math.random()*30-15,life:400});
+        if (Math.random() < 0.3) hearts.push({x:ex+Math.random()*20-10,y:ey+Math.random()*20-10,life:400});
+        if (e.type?.poison) poisons.push({x:ex, y:ey, r:60, life:1200});
+        enemies.splice(ei,1);
+      }
+    });
+  });
+
+  // --- Boss logic ---
+  enemies.forEach((e, ei) => {
+    if (e.boss) {
+      let ex = e.x + e.type.size/2, ey = e.y + e.type.size/2;
+      rockets.forEach((r, ri) => {
+        let dist = Math.hypot(r.x - ex, r.y - ey);
+        if (dist < e.type.size/2 + r.r) {
+          e.health -= 8;
+          if (e.health <= 0) {
+            score += e.type.score;
+            kills++;
+            bossActive = false;
+            for (let i=0;i<20;i++) coins.push({x:ex+Math.random()*60-30,y:ey+Math.random()*60-30,life:600});
+            for (let i=0;i<4;i++) hearts.push({x:ex+Math.random()*40-20,y:ey+Math.random()*40-20,life:600});
+            enemies.splice(ei,1);
+          }
+        }
+      });
+      bullets.forEach((b, bi) => {
+        let dist = Math.hypot(b.x - ex, b.y - ey);
+        if (dist < e.type.size/2 + b.r) {
+          e.health--;
+          if (e.health <= 0) {
+            score += e.type.score;
+            kills++;
+            bossActive = false;
+            for (let i=0;i<20;i++) coins.push({x:ex+Math.random()*60-30,y:ey+Math.random()*60-30,life:600});
+            for (let i=0;i<4;i++) hearts.push({x:ex+Math.random()*40-20,y:ey+Math.random()*40-20,life:600});
+            enemies.splice(ei,1);
+          }
+          bullets.splice(bi,1);
+        }
+      });
+    }
+  });
+
+  // --- Enemy/tank collision ---
+  enemies.forEach((e, ei) => {
+    let ex = e.x + (e.type?.size||e.size)/2, ey = e.y + (e.type?.size||e.size)/2;
+    let tx = tank.x + tank.w/2, ty = tank.y + tank.h/2;
+    let dist = Math.hypot(tx - ex, ty - ey);
+    let rad = (e.type?.size||e.size)/2 + tank.w/2;
+    if (dist < rad) {
+      // Infinite health: do nothing
+      enemies.splice(ei,1);
+    }
+  });
+
+  poisons.forEach((p) => {
+    let tx = tank.x + tank.w/2, ty = tank.y + tank.h/2;
+    if (Math.hypot(tx - p.x, ty - p.y) < p.r + tank.w/2) {
+      // Infinite health: do nothing
+    }
+  });
+
+  coins.forEach((c, ci) => {
+    let tx = tank.x + tank.w/2, ty = tank.y + tank.h/2;
+    if (Math.hypot(tx - c.x, ty - c.y) < 32) {
+      coinsCollected++;
+      coins.splice(ci,1);
+    }
+  });
+
+  hearts.forEach((h, hi) => {
+    let tx = tank.x + tank.w/2, ty = tank.y + tank.h/2;
+    if (Math.hypot(tx - h.x, ty - h.y) < 32) {
+      if (tank.health < tank.maxHealth) tank.health++;
+      hearts.splice(hi,1);
+    }
+  });
+
+  // --- Draw everything ---
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  poisons.forEach(p => {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0.2, p.life/1200);
+    ctx.fillStyle = "#a0f";
+    ctx.beginPath();
+    ctx.arc(
+      Math.max(80, Math.min(canvas.width-80, p.x + (p.x<canvas.width/2?-60:60))),
+      Math.max(80, Math.min(canvas.height-80, p.y + (p.y<canvas.height/2?-60:60))),
+      p.r, 0, Math.PI*2
+    );
+    ctx.fill();
+    ctx.restore();
+  });
+
+  ctx.save();
+  ctx.translate(tank.x + tank.w/2, tank.y + tank.h/2);
+  ctx.rotate(tank.angle);
+  ctx.fillStyle = "#0ff";
+  ctx.fillRect(-tank.w/2, -tank.h/2, tank.w, tank.h);
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(18, -12, 44, 24);
+  ctx.restore();
+
+  ctx.fillStyle = "#ff0";
+  bullets.forEach(b => {
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.r, 0, Math.PI*2);
+    ctx.fill();
+  });
+
+  ctx.fillStyle = "#fa0";
+  rockets.forEach(r => {
+    ctx.beginPath();
+    ctx.arc(r.x, r.y, r.r, 0, Math.PI*2);
+    ctx.fill();
+    ctx.strokeStyle = "#fff";
+    ctx.stroke();
+  });
+
+  enemies.forEach(e => {
+    ctx.save();
+    ctx.translate(e.x + (e.type?.size||e.size)/2, e.y + (e.type?.size||e.size)/2);
+    ctx.rotate(e.angle);
+    ctx.fillStyle = e.type?.color || "#f00";
+    ctx.beginPath();
+    ctx.arc(0, 0, (e.type?.size||e.size)/2, 0, Math.PI*2);
+    ctx.fill();
+    // Deflector shield
+    if (e.type?.deflect || e.type?.mirror) {
+      ctx.strokeStyle = "#fff";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, (e.type?.size||e.size)/2+8, 0, Math.PI*2);
+      ctx.stroke();
+      ctx.lineWidth = 1;
+    }
+    // Ninja eyes
+    if (e.type?.ninja) {
+      ctx.fillStyle = "#000";
+      ctx.beginPath(); ctx.arc(8, -6, 3, 0, Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.arc(8, 6, 3, 0, Math.PI*2); ctx.fill();
+    }
+    // Shield
+    if (e.type?.shield) {
+      ctx.strokeStyle = "#0ff";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, 0, (e.type?.size||e.size)/2+12, 0, Math.PI*2);
+      ctx.stroke();
+      ctx.lineWidth = 1;
+    }
+    // Boss eyes and health bar
+    if (e.boss) {
+      ctx.fillStyle = "#fff";
+      ctx.beginPath(); ctx.arc(40, -32, 16, 0, Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.arc(40, 32, 16, 0, Math.PI*2); ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(e.x, e.y-32, (e.health/e.type.health)*e.type.size, 18);
+      ctx.strokeStyle = "#000";
+      ctx.strokeRect(e.x, e.y-32, e.type.size, 18);
+      ctx.save();
+      ctx.translate(e.x + (e.type?.size||e.size)/2, e.y + (e.type?.size||e.size)/2);
+      ctx.rotate(e.angle);
+    }
+    // Draw enemy name above
+    ctx.restore();
+    ctx.font = "18px Arial";
+    ctx.fillStyle = "#fff";
+    ctx.textAlign = "center";
+    ctx.fillText(e.type.name, e.x + (e.type?.size||e.size)/2, e.y - 8);
+  });
+
+  coins.forEach(c => {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0.2, c.life/300);
+    ctx.fillStyle = "#ff0";
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, 18, 0, Math.PI*2);
+    ctx.fill();
+    ctx.strokeStyle = "#aa0";
+    ctx.stroke();
+    ctx.restore();
+  });
+
+  hearts.forEach(h => {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0.2, h.life/300);
+    ctx.fillStyle = "#f44";
+    ctx.beginPath();
+    ctx.arc(h.x-10, h.y, 14, Math.PI*0.8, Math.PI*2.2);
+    ctx.arc(h.x+10, h.y, 14, Math.PI*0.8, Math.PI*2.2);
+    ctx.lineTo(h.x, h.y+24);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  });
+
+  ctx.fillStyle = "#fff";
+  ctx.font = "32px sans-serif";
+  ctx.fillText("Score: " + score, 30, 50);
+  ctx.fillText("Coins: " + coinsCollected, 30, 90);
+  ctx.fillText("Kills: " + kills, 30, 130);
+  ctx.fillText("Nukes: " + nukes, 30, 170);
+
+  let healthBarW = 600, healthBarH = 32;
+  ctx.strokeStyle = "#fff";
+  ctx.lineWidth = 4;
+  ctx.strokeRect(canvas.width/2-healthBarW/2, 30, healthBarW, healthBarH);
+  ctx.fillStyle = "#f44";
+  ctx.fillRect(canvas.width/2-healthBarW/2, 30, healthBarW, healthBarH);
+  ctx.lineWidth = 1;
+  ctx.font = "28px sans-serif";
+  ctx.fillStyle = "#fff";
+  ctx.fillText("Health: ∞", canvas.width/2-60, 56);
+
+  ctx.font = "22px sans-serif";
+  ctx.fillStyle = rocketCooldown>0 ? "#888" : "#fa0";
+  ctx.fillText("Rocket [R]"+(rocketCooldown>0?" ("+Math.ceil(rocketCooldown/60)+"s)":"") , 30, 210);
+  ctx.fillStyle = nukeCooldown>0 ? "#888" : "#0ff";
+  ctx.fillText("Nuke [N]"+(nukeCooldown>0?" ("+Math.ceil(nukeCooldown/60)+"s)":"") , 30, 250);
+
+  if (upgradeMsg && !paused) {
+    ctx.font = "32px sans-serif";
+    ctx.fillStyle = "#fff";
+    ctx.fillText(upgradeMsg, canvas.width/2-120, 100);
+  }
+
+  requestAnimationFrame(gameLoop);
+}
+gameLoop();
+</script>

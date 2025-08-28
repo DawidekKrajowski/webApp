@@ -1,0 +1,124 @@
+body {
+    font-family: Arial, sans-serif;
+    margin: 0;
+    padding: 0;
+    background: #f9f9f9;
+    color: #333;
+    flex-direction: column;
+  }
+  
+  header {
+    background: #349e26;
+    color: white;
+    padding: 1rem;
+    text-align: center;
+  }
+  
+  nav a {
+    color: white;
+    margin: 0 10px;
+    text-decoration: none;
+  }
+  
+  main {
+    padding: 2rem;
+    text-align: center;
+  }
+  
+  footer {
+    background: #349e26;
+    color: white;
+    text-align: center;
+    padding: 1rem;
+    margin-top: 2rem;
+  }
+  .download-btn {
+  display: inline-block;
+  margin-top: 20px;
+  padding: 15px 40px;
+  background-color: #28a745;   /* main green */
+  color: white;
+  font-size: 1.5rem;
+  font-weight: bold;
+  text-decoration: none;
+  border-radius: 12px;
+  box-shadow: 0 0 15px rgba(40, 167, 69, 0.8); /* green glow */
+  transition: all 0.3s ease-in-out;
+  animation: glowPulse 2s infinite;
+}
+.button-container {
+  display: flex;
+  justify-content: center;  /* centers them horizontally */
+  gap: 20px;                /* space between buttons */
+  margin-top: 20px;
+  flex-wrap: wrap;          /* allows wrapping if screen is small */
+}
+/* Hover effect */
+.download-btn:hover {
+  background-color: #218838; /* darker green */
+  transform: scale(1.08);
+  box-shadow: 0 0 25px rgba(40, 167, 69, 1); /* stronger glow */
+}
+.enemies-list {
+  display: flex;
+  flex-direction: column; /* stack vertically */
+  gap: 20px; /* spacing between enemies */
+  padding: 20px;
+  max-width: 600px; /* keeps it neat */
+  margin: auto; /* center on page */
+}
+
+.enemy {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  background: #f4f4f4;
+  padding: 15px;
+  border-radius: 12px;
+  box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+}
+
+.enemy img {
+  width: auto;
+  height: auto;
+  border-radius: 8px;
+}
+
+.enemy .info {
+  flex: 1; /* takes the remaining space */
+}
+
+.enemy .info h2 {
+  margin: 0 0 8px;
+  font-size: 1.2em;
+}
+
+.enemy .info p {
+  margin: 0;
+  font-size: 0.9em;
+  color: #333;
+}
+
+.enemy .ability2 {
+  width: 14px;
+  height: auto;
+  margin-top: 10px;
+}
+.enemy .ability {
+  width: 44px;
+  height: auto;
+  margin-top: 10px;
+}
+
+/* Pulsing glow animation */
+@keyframes glowPulse {
+  0% {
+    box-shadow: 0 0 10px rgba(40, 167, 69, 0.6);
+  }
+  50% {
+    box-shadow: 0 0 25px rgba(40, 167, 69, 1);
+  }
+  100% {
+    box-shadow: 0 0 10px rgba(40, 167, 69, 0.6);
+  }
+}
